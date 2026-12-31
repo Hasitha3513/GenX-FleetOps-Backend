@@ -1037,7 +1037,8 @@ INSERT INTO data_scope_type (scope_code, scope_name, description) VALUES
                                                                       ('DEPARTMENT', 'Department', 'Access to department data'),
                                                                       ('BRANCH', 'Branch', 'Access to branch data'),
                                                                       ('SELF', 'Self', 'Access to own data only'),
-                                                                      ('CUSTOM', 'Custom', 'Custom access scope');
+                                                                      ('CUSTOM', 'Custom', 'Custom access scope')
+ON CONFLICT (scope_code) DO NOTHING;
 
 -- Project Member Role
 INSERT INTO project_member_role (role_code, role_name, description) VALUES
@@ -1048,3 +1049,8 @@ INSERT INTO project_member_role (role_code, role_name, description) VALUES
                                                                         ('STAKEHOLDER', 'Stakeholder', 'Project stakeholder'),
                                                                         ('CONSULTANT', 'Consultant', 'Project consultant'),
                                                                         ('OBSERVER', 'Observer', 'Project observer');
+
+-- V20260304_3 adds Employee View Details beneath this service.
+INSERT INTO system_service (service_code, service_name, service_path, display_order)
+VALUES ('EMPLOYEE_DETAILS', 'Employee Details', '/employees', 124)
+ON CONFLICT (service_code) DO NOTHING;

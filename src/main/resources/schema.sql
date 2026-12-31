@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS drivetrain_type (
                                                type_name VARCHAR(50) NOT NULL, description TEXT, is_active BOOLEAN DEFAULT TRUE
 );
 CREATE TABLE IF NOT EXISTS ownership_type (
-                                              type_id SERIAL PRIMARY KEY, type_code VARCHAR(10) UNIQUE NOT NULL,
+                                              type_id SERIAL PRIMARY KEY, type_code VARCHAR(50) UNIQUE NOT NULL,
                                               type_name VARCHAR(20) NOT NULL, description TEXT, is_active BOOLEAN DEFAULT TRUE
 );
 CREATE TABLE IF NOT EXISTS operational_status (
@@ -316,7 +316,7 @@ CREATE TABLE IF NOT EXISTS tyre_status (
                                            status_name VARCHAR(50) NOT NULL, description TEXT, is_active BOOLEAN DEFAULT TRUE
 );
 CREATE TABLE IF NOT EXISTS wheel_position (
-                                              position_id SERIAL PRIMARY KEY, position_code VARCHAR(1) UNIQUE NOT NULL,
+                                              position_id SERIAL PRIMARY KEY, position_code VARCHAR(10) UNIQUE NOT NULL,
                                               position_name VARCHAR(20) NOT NULL, description TEXT, is_active BOOLEAN DEFAULT TRUE
 );
 CREATE TABLE IF NOT EXISTS wear_pattern (
@@ -894,7 +894,6 @@ CREATE TABLE IF NOT EXISTS app_user (
                                         created_at            TIMESTAMPTZ      DEFAULT CURRENT_TIMESTAMP,
                                         updated_at            TIMESTAMPTZ      DEFAULT CURRENT_TIMESTAMP
 );
-CREATE INDEX IF NOT EXISTS idx_user_username ON app_user (username);
 CREATE INDEX IF NOT EXISTS idx_user_company ON app_user (company_id);
 CREATE TRIGGER trg_user_upd
     BEFORE UPDATE ON app_user FOR EACH ROW EXECUTE FUNCTION set_updated_at();
@@ -1295,12 +1294,13 @@ CREATE TRIGGER trg_vehicle_category_upd BEFORE UPDATE ON vehicle_category FOR EA
 -- ----------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS vehicle_type (
+    type_code VARCHAR(50), -- required until V20260228_4 retires the legacy code
                                             type_id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
                                             category_id             UUID NOT NULL REFERENCES vehicle_category (category_id),
                                             type_name               VARCHAR(100) NOT NULL,
                                             body_style_id           INTEGER REFERENCES body_style (style_id),
                                             fuel_type_id            INTEGER REFERENCES fuel_type (type_id),
-                                            undercarriage_type_id   INTEGER REFERENCES undercarriage_type (type_id),
+                                            undercarriage_type_id   INTEGER CONSTRAINT fk_vehicle_type_undercarriage_type REFERENCES undercarriage_type (type_id),
                                             number_of_wheels        INTEGER,
                                             seating_capacity_min    INTEGER,
                                             seating_capacity_max    INTEGER,
@@ -1313,7 +1313,7 @@ CREATE TABLE IF NOT EXISTS vehicle_type (
                                             is_active               BOOLEAN DEFAULT TRUE,
                                             created_at              TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
                                             updated_at              TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
-                                            UNIQUE (type_name)
+                                            UNIQUE (type_name, type_code)
 );
 CREATE TRIGGER trg_vehicle_type_upd BEFORE UPDATE ON vehicle_type FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
@@ -1345,7 +1345,7 @@ CREATE TABLE IF NOT EXISTS vehicle_manufacturer (
                                                     is_active         BOOLEAN DEFAULT TRUE,
                                                     created_at        TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
                                                     updated_at        TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
-                                                    UNIQUE(manufacturer_name, country)
+                                                    CONSTRAINT uq_vehicle_manufacturer_name_country UNIQUE(manufacturer_name, country)
 );
 CREATE TRIGGER trg_vehicle_manufacturer_upd BEFORE UPDATE ON vehicle_manufacturer FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
@@ -1359,7 +1359,7 @@ CREATE TABLE IF NOT EXISTS manufacturer_category (
 
 CREATE TABLE IF NOT EXISTS distributor (
                                            distributor_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                                           manufacturer_id UUID REFERENCES vehicle_manufacturer (manufacturer_id),
+                                           manufacturer_id UUID CONSTRAINT fk_distributor_manufacturer REFERENCES vehicle_manufacturer (manufacturer_id),
                                            distributor_name VARCHAR(150) NOT NULL,
                                            distributor_country VARCHAR(100) NOT NULL,
                                            distributor_location VARCHAR(100),
@@ -1376,6 +1376,7 @@ CREATE TABLE IF NOT EXISTS distributor (
 -- ----------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS vehicle_model (
+    manufacturer_category_id UUID CONSTRAINT fk_vehicle_model_manufacturer_category REFERENCES manufacturer_category(id),
                                              model_id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
                                              manufacturer_id      UUID NOT NULL REFERENCES vehicle_manufacturer (manufacturer_id),
                                              type_id              UUID NOT NULL REFERENCES vehicle_type (type_id),
@@ -1424,6 +1425,7 @@ CREATE TABLE IF NOT EXISTS vehicle_model_variant (
 -- ----------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS vehicle (
+    branch_id UUID REFERENCES company_branch(branch_id),
                                        vehicle_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     -- Model & Variant
                                        modelVariant_id         UUID NOT NULL REFERENCES vehicle_model_variant (variant_id),
@@ -1481,9 +1483,7 @@ CREATE TABLE IF NOT EXISTS vehicle (
 );
 
 CREATE INDEX IF NOT EXISTS idx_vehicle_status         ON vehicle (operational_status_id);
-CREATE INDEX IF NOT EXISTS idx_vehicle_registration   ON vehicle (registration_number);
 CREATE INDEX IF NOT EXISTS idx_vehicle_ownership      ON vehicle (ownership_type_id);
-CREATE INDEX IF NOT EXISTS idx_vehicle_chassis        ON vehicle (chassis_number);
 CREATE INDEX IF NOT EXISTS idx_vehicle_active_status  ON vehicle (operational_status_id, ownership_type_id) WHERE is_active = TRUE;
 
 CREATE TRIGGER trg_vehicle_upd BEFORE UPDATE ON vehicle FOR EACH ROW EXECUTE FUNCTION set_updated_at();
@@ -1554,9 +1554,9 @@ CREATE TABLE IF NOT EXISTS company_vehicles (
 
 CREATE TABLE IF NOT EXISTS vehicle_registration (
                                                     registration_id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                                                    vehicle_id              UUID NOT NULL REFERENCES vehicle (vehicle_id) ON DELETE CASCADE,
-                                                    company_id              UUID NOT NULL REFERENCES company (company_id) ON DELETE CASCADE,
-                                                    companyVehicle_id       UUID NOT NUll REFERENCES company_vehicles(companyVehicle_id)ON DELETE CASCADE,
+                                                    vehicle_id              UUID NOT NULL CONSTRAINT fk_vreg_vehicle REFERENCES vehicle (vehicle_id) ON DELETE CASCADE,
+                                                    company_id              UUID NOT NULL CONSTRAINT fk_vreg_company REFERENCES company (company_id) ON DELETE CASCADE,
+                                                    companyVehicle_id       UUID NOT NUll CONSTRAINT fk_vreg_company_vehicle REFERENCES company_vehicles(companyVehicle_id)ON DELETE CASCADE,
                                                     registration_number     VARCHAR(50) NOT NULL,
                                                     registration_date       DATE NOT NULL,
                                                     registration_expiry     DATE NOT NULL,
@@ -1565,7 +1565,7 @@ CREATE TABLE IF NOT EXISTS vehicle_registration (
                                                     registration_city       VARCHAR(100),
                                                     rc_book_number          VARCHAR(100),
                                                     rc_status               VARCHAR(20) CHECK (rc_status IN ('Valid', 'Expired', 'Suspended')) DEFAULT 'Valid',
-                                                    number_plate_type_id    INTEGER REFERENCES number_plate_type (plate_type_id),
+                                                    number_plate_type_id    INTEGER CONSTRAINT fk_vreg_number_plate_type REFERENCES number_plate_type (plate_type_id),
                                                     renewal_reminder_days   INTEGER DEFAULT 30,
                                                     notes                   TEXT,
                                                     is_current              BOOLEAN DEFAULT TRUE,
@@ -1645,12 +1645,12 @@ CREATE TRIGGER trg_vehicle_finance_upd BEFORE UPDATE ON vehicle_finance FOR EACH
 
 CREATE TABLE IF NOT EXISTS vehicle_insurance (
                                                  insurance_id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                                                 vehicle_id              UUID NOT NULL REFERENCES vehicle (vehicle_id) ON DELETE CASCADE,
-                                                 companyVehicle_id       UUID NOT NULL REFERENCES company_vehicles(companyVehicle_id)ON DELETE CASCADE,
-                                                 company_id              UUID NOT NULL REFERENCES company (company_id) ON DELETE CASCADE,
+                                                 vehicle_id              UUID NOT NULL CONSTRAINT fk_vins_vehicle REFERENCES vehicle (vehicle_id) ON DELETE CASCADE,
+                                                 companyVehicle_id       UUID NOT NULL CONSTRAINT fk_vins_company_vehicle REFERENCES company_vehicles(companyVehicle_id)ON DELETE CASCADE,
+                                                 company_id              UUID NOT NULL CONSTRAINT fk_vins_company REFERENCES company (company_id) ON DELETE CASCADE,
                                                  insurance_company       VARCHAR(150) NOT NULL,
-                                                 policy_number           VARCHAR(100) UNIQUE NOT NULL,
-                                                 insurance_type_id       INTEGER REFERENCES insurance_type (ins_type_id),
+                                                 policy_number           VARCHAR(100) CONSTRAINT uq_vins_policy_number UNIQUE NOT NULL,
+                                                 insurance_type_id       INTEGER CONSTRAINT fk_vins_insurance_type REFERENCES insurance_type (ins_type_id),
                                                  policy_start_date       DATE NOT NULL,
                                                  policy_expiry_date      DATE NOT NULL,
                                                  idv_amount              DECIMAL(15, 2),
@@ -1699,10 +1699,10 @@ CREATE TABLE IF NOT EXISTS vehicle_insurance_claim (
 
 CREATE TABLE IF NOT EXISTS vehicle_fitness_certificate (
                                                            fitness_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                                                           vehicle_id              UUID NOT NULL REFERENCES vehicle (vehicle_id) ON DELETE CASCADE,
-                                                           companyVehicle_id       UUID NOT NULL REFERENCES company_vehicles(companyVehicle_id)ON DELETE CASCADE,
-                                                           company_id              UUID NOT NULL REFERENCES company (company_id) ON DELETE CASCADE,
-                                                           certificate_number      VARCHAR(100) UNIQUE NOT NULL,
+                                                           vehicle_id              UUID NOT NULL CONSTRAINT fk_vfit_vehicle REFERENCES vehicle (vehicle_id) ON DELETE CASCADE,
+                                                           companyVehicle_id       UUID NOT NULL CONSTRAINT fk_vfit_company_vehicle REFERENCES company_vehicles(companyVehicle_id)ON DELETE CASCADE,
+                                                           company_id              UUID NOT NULL CONSTRAINT fk_vfit_company REFERENCES company (company_id) ON DELETE CASCADE,
+                                                           certificate_number      VARCHAR(100) CONSTRAINT uq_vfit_certificate_number UNIQUE NOT NULL,
                                                            issuing_authority       VARCHAR(150),
                                                            inspection_center       VARCHAR(150),
                                                            inspector_id            VARCHAR(100),
@@ -1710,7 +1710,7 @@ CREATE TABLE IF NOT EXISTS vehicle_fitness_certificate (
                                                            issue_date              DATE NOT NULL,
                                                            expiry_date             DATE NOT NULL,
                                                            validity_duration_years INTEGER,
-                                                           inspection_result_id    INTEGER REFERENCES inspection_result (result_id),
+                                                           inspection_result_id    INTEGER CONSTRAINT fk_vfit_inspection_result REFERENCES inspection_result (result_id),
                                                            remarks                 TEXT,
                                                            renewal_reminder_days   INTEGER DEFAULT 30,
                                                            fitness_status          VARCHAR(20) CHECK (fitness_status IN ('Valid', 'Expired', 'Suspended')) DEFAULT 'Valid',
@@ -1728,8 +1728,8 @@ CREATE TRIGGER trg_vehicle_fitness_upd BEFORE UPDATE ON vehicle_fitness_certific
 
 CREATE TABLE IF NOT EXISTS vehicle_puc (
                                            puc_id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                                           vehicle_id              UUID NOT NULL REFERENCES vehicle (vehicle_id) ON DELETE CASCADE,
-                                           company_id              UUID NOT NULL REFERENCES company (company_id) ON DELETE CASCADE,
+                                           vehicle_id              UUID NOT NULL CONSTRAINT fk_vpuc_vehicle REFERENCES vehicle (vehicle_id) ON DELETE CASCADE,
+                                           company_id              UUID NOT NULL CONSTRAINT fk_vpuc_company REFERENCES company (company_id) ON DELETE CASCADE,
                                            certificate_number      VARCHAR(100) NOT NULL,
                                            issuing_center          VARCHAR(150),
                                            issue_date              DATE NOT NULL,
@@ -1929,35 +1929,52 @@ CREATE INDEX IF NOT EXISTS idx_vsale_vehicle ON vehicle_sale (vehicle_id);
 -- 17. VEHICLE ALERTS & REMINDERS (CONSOLIDATED VIEW HELPER)
 -- ----------------------------------------------------------------------------
 
+-- Documents own the company relationship. Never combine dates from different companies.
+-- The schema has no source for vehicle code, permit or tax dates. Keep those fields unknown.
 CREATE VIEW vehicle_expiry_alerts AS
-SELECT
-    v.vehicle_id,
-    v.company_id,
-    v.vehicle_code,
-    vm.model_name,
-    vmfr.manufacturer_name,
-    v.insurance_expiry,
-    v.registration_expiry,
-    v.fitness_expiry,
-    v.puc_expiry,
-    v.permit_expiry,
-    v.tax_expiry,
-    CASE WHEN v.insurance_expiry    <= CURRENT_DATE + INTERVAL '30 days' THEN TRUE ELSE FALSE END AS insurance_alert,
-    CASE WHEN v.registration_expiry <= CURRENT_DATE + INTERVAL '30 days' THEN TRUE ELSE FALSE END AS registration_alert,
-    CASE WHEN v.fitness_expiry      <= CURRENT_DATE + INTERVAL '30 days' THEN TRUE ELSE FALSE END AS fitness_alert,
-    CASE WHEN v.puc_expiry          <= CURRENT_DATE + INTERVAL '30 days' THEN TRUE ELSE FALSE END AS puc_alert,
-    CASE WHEN v.permit_expiry       <= CURRENT_DATE + INTERVAL '30 days' THEN TRUE ELSE FALSE END AS permit_alert,
-    CASE WHEN v.tax_expiry          <= CURRENT_DATE + INTERVAL '30 days' THEN TRUE ELSE FALSE END AS tax_alert
+WITH documents AS (
+    SELECT vehicle_id, company_id, 'insurance' AS kind, policy_expiry_date AS expiry
+    FROM vehicle_insurance WHERE is_current
+    UNION ALL
+    SELECT vehicle_id, company_id, 'registration', registration_expiry
+    FROM vehicle_registration WHERE is_current
+    UNION ALL
+    SELECT vehicle_id, company_id, 'fitness', expiry_date
+    FROM vehicle_fitness_certificate WHERE is_current
+    UNION ALL
+    SELECT vehicle_id, company_id, 'puc', expiry_date
+    FROM vehicle_puc WHERE is_current
+), dates AS (
+    SELECT vehicle_id, company_id,
+           min(expiry) FILTER (WHERE kind = 'insurance') AS insurance_expiry,
+           min(expiry) FILTER (WHERE kind = 'registration') AS registration_expiry,
+           min(expiry) FILTER (WHERE kind = 'fitness') AS fitness_expiry,
+           min(expiry) FILTER (WHERE kind = 'puc') AS puc_expiry
+    FROM documents
+    GROUP BY vehicle_id, company_id
+)
+SELECT v.vehicle_id, d.company_id, NULL::varchar AS vehicle_code,
+       m.model_name, maker.manufacturer_name,
+       d.insurance_expiry, d.registration_expiry, d.fitness_expiry, d.puc_expiry,
+       NULL::date AS permit_expiry, NULL::date AS tax_expiry,
+       COALESCE(d.insurance_expiry <= CURRENT_DATE + 30, FALSE) AS insurance_alert,
+       COALESCE(d.registration_expiry <= CURRENT_DATE + 30, FALSE) AS registration_alert,
+       COALESCE(d.fitness_expiry <= CURRENT_DATE + 30, FALSE) AS fitness_alert,
+       COALESCE(d.puc_expiry <= CURRENT_DATE + 30, FALSE) AS puc_alert,
+       NULL::boolean AS permit_alert, NULL::boolean AS tax_alert
 FROM vehicle v
-         JOIN vehicle_model vm   ON vm.model_id = v.model_id
-         JOIN vehicle_manufacturer vmfr ON vmfr.manufacturer_id = vm.manufacturer_id
-WHERE v.is_active = TRUE;
+JOIN vehicle_model m ON m.model_id = v.vehicle_model
+JOIN vehicle_manufacturer maker ON maker.manufacturer_id = m.manufacturer_id
+LEFT JOIN dates d ON d.vehicle_id = v.vehicle_id
+WHERE v.is_active;
 
 -- ============================================================================
 -- SECTION 15: SUPPLIER
 -- ============================================================================
 
+CREATE SEQUENCE IF NOT EXISTS supplier_code_seq START 1;
 CREATE TABLE IF NOT EXISTS supplier (
+    contact_name VARCHAR(100), -- used by supplier_details_v before V20260301_6
                                         supplier_id      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 
                                         supplier_code    VARCHAR(50) NOT NULL
@@ -1973,9 +1990,8 @@ CREATE TABLE IF NOT EXISTS supplier (
                                         is_active        BOOLEAN DEFAULT TRUE,
                                         created_at       TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
 
-                                        UNIQUE (supplier_code)
+                                        CONSTRAINT uq_supplier_supplier_code UNIQUE (supplier_code)
 );
-CREATE SEQUENCE IF NOT EXISTS supplier_code_seq START 1;
 -- ============================================================================
 -- SECTION 10: VEHICLE RUNNING CHARTS
 -- ============================================================================
@@ -2347,8 +2363,8 @@ CREATE TABLE IF NOT EXISTS hired_vehicles (
     hiredvehicle_category UUID NOT NULL REFERENCES vehicle_category(category_id),
     hiredvehicle_manufacture UUID NOT NULL REFERENCES vehicle_manufacturer(manufacturer_id),
 
-    registration_number VARCHAR(50) UNIQUE,
-    chassis_number VARCHAR(100) UNIQUE NOT NULL,
+    registration_number VARCHAR(50) CONSTRAINT idx_hired_vehicle_registration UNIQUE,
+    chassis_number VARCHAR(100) CONSTRAINT idx_hired_vehicle_chassis UNIQUE NOT NULL,
     engine_number VARCHAR(100) NOT NULL,
     key_number VARCHAR(50),
     vehicle_image TEXT,
@@ -2392,8 +2408,6 @@ CREATE TABLE IF NOT EXISTS hired_vehicles (
 
 CREATE INDEX IF NOT EXISTS idx_hired_vehicle_supplier ON hired_vehicles(supplier_id);
 CREATE INDEX IF NOT EXISTS idx_hired_vehicle_type ON hired_vehicles(hiredvehicle_type);
-CREATE INDEX IF NOT EXISTS idx_hired_vehicle_registration ON hired_vehicles(registration_number);
-CREATE INDEX IF NOT EXISTS idx_hired_vehicle_chassis ON hired_vehicles(chassis_number);
 CREATE TRIGGER trg_hired_vehicles_upd BEFORE UPDATE ON hired_vehicles FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 -- ----------------------------------------------------------------------------
@@ -2508,8 +2522,9 @@ CREATE TRIGGER trg_hired_vehicle_puc_upd BEFORE UPDATE ON hired_vehicle_puc FOR 
 -- HIRED VEHICLE IDENTITY TYPE CODES
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS hiredvehicleidtype (
+    idtype_sup UUID, -- legacy key used only by V20260301_9 and V20260301_10
     idtype_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    idtype_com UUID NOT NULL REFERENCES company(company_id),
+    idtype_com UUID NOT NULL CONSTRAINT fk_hiredvehicleidtype_company REFERENCES company(company_id),
     company_code VARCHAR NOT NULL,
     idtype_typeid UUID NOT NULL REFERENCES vehicle_type(type_id),
     idtype_code VARCHAR(50) NOT NULL,

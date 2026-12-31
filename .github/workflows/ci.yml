@@ -20,5 +20,21 @@ jobs:
           java-version: "21"
           cache: maven
 
-      - name: Build and test
-        run: ./mvnw -B clean verify
+      - name: Build and test with an isolated PostgreSQL database
+        shell: bash
+        run: |
+          set -euo pipefail
+          export VMS_TEST_PG_PASSWORD="$(openssl rand -hex 24)"
+          db=$(docker run --rm -d -p 127.0.0.1::5432 \
+            -e POSTGRES_DB=vms_migration_test -e POSTGRES_USER=beaudit \
+            -e POSTGRES_PASSWORD="$VMS_TEST_PG_PASSWORD" postgres:18)
+          trap 'docker stop "$db" >/dev/null' EXIT
+          for i in {1..60}; do
+            if docker exec "$db" pg_isready -h 127.0.0.1 -U beaudit -d vms_migration_test; then break; fi
+            sleep 1
+          done
+          docker exec "$db" createdb -U beaudit vms_legacy_test
+          VMS_TEST_PG_PORT=$(docker port "$db" 5432/tcp | cut -d: -f2)
+          export VMS_TEST_PG_PORT
+          test -n "$VMS_TEST_PG_PORT"
+          sh ./mvnw -B clean verify
